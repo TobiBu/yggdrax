@@ -128,12 +128,13 @@ def _rows() -> list[Row]:
             "A5",
             f"{traced}; window/geometric, hard and smooth; kNN: fast_knn",
             ("{py}", f"{diff}/gradient_accuracy.py", *a5, "--ns",
-             "4000,16000,64000", "--out", "{case}/gradient_accuracy.json", "--fig",
+             "4000,16000,24000", "--out", "{case}/gradient_accuracy.json", "--fig",
              "{case}/gradient_accuracy.png"),
             smoke=("--ns", "500", "--thetas", "0.5", "--epss", "1e-3", "--knn-n",
                    "300"),
-            est_gpu_min=40,
-            note="exact reference is O(N^2) autodiff; 64000 is the slow point",
+            est_gpu_min=180,
+            note="exact reference is O(N^2) autodiff; 24000 is the largest N whose "
+            "every setting fits an A100-40GB (theta=0.2, beta=2 value+grad: 18.1 GiB)",
         ),
         Row(
             "a5_switch_rates",
