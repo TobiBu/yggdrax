@@ -132,9 +132,11 @@ def _rows() -> list[Row]:
              "{case}/gradient_accuracy.png"),
             smoke=("--ns", "500", "--thetas", "0.5", "--epss", "1e-3", "--knn-n",
                    "300"),
+            env=(("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95"),),
             est_gpu_min=180,
             note="exact reference is O(N^2) autodiff; 24000 is the largest N whose "
-            "every setting fits an A100-40GB (theta=0.2, beta=2 value+grad: 18.1 GiB)",
+            "every setting fits an A100-40GB (theta=0.2, beta=2 value+grad: 18.1 GiB, "
+            "on top of the pool kept from N=16000, hence memory fraction 0.95)",
         ),
         Row(
             "a5_switch_rates",

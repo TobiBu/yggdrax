@@ -214,8 +214,12 @@ the β = 2 band is the cost. Measured on an A100-40GB at memory fraction 0.95
 | 64000 | 62.1 GiB | out of memory |
 
 so the row now ends at 24000, the largest size whose every setting fits.
-Its 18.1 GiB peak is under JAX's default 75 % limit (29.6 GiB), so the row
-needs no memory-fraction setting.
+The row still needs `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95`. The sizes above
+were measured with N = 24000 alone in the process; the row runs 4000 and 16000
+first, and JAX's allocator keeps the memory it took for 16000. At the default
+75 % limit (29.6 GiB) the 18.1 GiB block then does not fit: θ = 0.2 at
+N = 16000 then 24000 ran out of memory at the default on a card where other
+processes held 1.4 GB, and passed at 0.95 (2026-12-03).
 
 ## C4 rows
 
