@@ -31,7 +31,7 @@ Examples::
     python bench/differentiability/gradient_accuracy.py            # CPU, ~10 min
     python bench/differentiability/gradient_accuracy.py --smoke    # seconds
     python bench/differentiability/gradient_accuracy.py --platform gpu \\
-        --ns 4000,16000,64000 --gpu-select free
+        --ns 4000,16000,24000 --gpu-select free
 """
 
 from __future__ import annotations

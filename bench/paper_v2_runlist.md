@@ -156,7 +156,7 @@ as "overnight". "Smoke" is the measured CPU smoke time on an M-series laptop.
 |---|---|---|---|---|
 | `a1_scaling_fast` | A1 | build + traversal on the fast path (flat + Pallas walk), N = 2^11–2^26 (every power of two). A1 shows the fast path only: the legacy adaptive builds (radix/octree/kdtree + eager dual walk) and their row `a1_scaling` are gone | 45 min | 41 s |
 | `a1_autodiff_overhead` | A1 | kNN value vs value+grad, N = 1e3–1e6 | 5 min | 3 s |
-| `a5_gradient_accuracy` | A5 | gradient vs exact O(N²) autodiff, N = 4000, 16000, 64000 | 40 min | 57 s |
+| `a5_gradient_accuracy` | A5 | gradient vs exact O(N²) autodiff, N = 4000, 16000, 24000; 64000 does not fit on 40 GB | 3 h | 57 s |
 | `a5_switch_rates` | A5 | MAC switch jumps along GD/HMC paths, N = 16000 | 30 min | 103 s |
 | `a5_hmc_energy` | A5 | leapfrog \|ΔH\| per rule, N = 8000 | 30 min | 50 s |
 | `b1_knn_cdf_open` | B1 | kNN-CDF fwd + value+grad, N = 1e3–1e7, brute force to 1e5 | 20 min | 9 s |
@@ -195,6 +195,27 @@ The whole CPU smoke takes about 20 min on the laptop (compile-bound; most rows s
 | `c2_*` | `grad_memory_g{1,2,4}.json`, `junit.xml` | §4 gradient memory, the native-exchange check |
 | `c4_*` | `walk_plan_{xi,knn}.json`, `walk_run_{xi,knn}.json` | §4 flagship sizing (C4): whether 2048³ fits on 128 A100s |
 | `base_*` | `knn_forward_*.json`, `kernel_sums_*.json` | §4 baselines |
+
+## A5 rows
+
+`a5_gradient_accuracy` ran at N = 4000, 16000, 64000 until the 2026-11-25
+campaign, where 64000 ran out of memory: the value+grad of the smooth-band
+geometric setting (θ = 0.2, β = 2) asks for one 62 GiB block there. The
+hard settings (β = 1) are small (under 1.5 GiB of XLA buffers even at 64000);
+the β = 2 band is the cost. Measured on an A100-40GB at memory fraction 0.95
+(limit 37.5 GiB), that block is
+
+| N | θ = 0.2, β = 2 value+grad block | all 24 settings |
+|---|---|---|
+| 24000 | 18.1 GiB | fit, peak 18.1 GiB (100 min, compile-bound) |
+| 28000 | 26.0 GiB | not run (same capacity as 32000) |
+| 32000 | 26.1 GiB | out of memory on an otherwise empty card |
+| 40000 | 34.7 GiB | out of memory |
+| 64000 | 62.1 GiB | out of memory |
+
+so the row now ends at 24000, the largest size whose every setting fits.
+Its 18.1 GiB peak is under JAX's default 75 % limit (29.6 GiB), so the row
+needs no memory-fraction setting.
 
 ## C4 rows
 

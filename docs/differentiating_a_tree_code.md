@@ -379,7 +379,7 @@ python bench/differentiability/hmc_energy.py             # A5c
 On the GPU server, pick a free card with autocvd (the org rule):
 
 ```bash
-python bench/differentiability/gradient_accuracy.py --platform gpu --gpu-select free --ns 4000,16000,64000
+python bench/differentiability/gradient_accuracy.py --platform gpu --gpu-select free --ns 4000,16000,24000
 python bench/differentiability/switch_rates.py --platform gpu --gpu-select free --n 16000
 python bench/differentiability/hmc_energy.py --platform gpu --gpu-select free --n 8000
 ```
