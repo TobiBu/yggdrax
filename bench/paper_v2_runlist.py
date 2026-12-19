@@ -148,6 +148,17 @@ def _rows() -> list[Row]:
             est_gpu_min=30,
         ),
         Row(
+            # at N = 16000 a particle changes leaf on every step, so no step
+            # isolates the acceptance switches; at N = 1000 most steps do
+            "a5_switch_rates_n1000",
+            "A5",
+            f"{traced}; geometric/window, hard and smooth, steps without a leaf change",
+            ("{py}", f"{diff}/switch_rates.py", *a5, "--n", "1000", "--out",
+             "{case}/switch_rates_n1000.json", "--fig", "{case}/switch_rates_n1000.png"),
+            smoke=("--n", "300", "--steps", "6"),
+            est_gpu_min=10,
+        ),
+        Row(
             "a5_hmc_energy",
             "A5",
             f"{traced}; exact, hard/smooth geometric, smooth + membership, window",
