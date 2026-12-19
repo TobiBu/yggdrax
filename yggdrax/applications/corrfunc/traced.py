@@ -164,7 +164,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 from collections.abc import Sequence
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -276,6 +276,9 @@ class TracedPairCountConfig:
     band_cap: int = 0
     sub_block: int = 0
     sub_pair_cap: int = 0
+    near_kernel: Literal["xla", "pallas"] = "xla"
+    near_window_dtype: Literal["float64", "float32"] = "float64"
+    near_window: Any = None
 
     @property
     def smooth(self) -> bool:
@@ -1002,21 +1005,25 @@ def _accumulate(
     blocks, leaf_mask = _leaf_blocks(pos_sorted, ranges, ni, config)
     leaf_rows = jnp.arange(int(config.leaf_capacity), dtype=ranges.dtype)
 
-    # within-leaf pairs i < j (strict upper triangle), each once
-    triu = jnp.triu(jnp.ones((leaf, leaf), dtype=dtype), k=1)
-    within = _accumulate_block_pairs(
-        blocks,
-        leaf_mask,
-        leaf_rows,
-        leaf_rows,
-        edges,
-        sharpness,
-        log,
-        nbins,
-        triu,
-        int(config.near_chunk),
-        box_size=box,
-    )
+    fused = config.near_kernel == "pallas"
+    if fused:
+        within = jnp.zeros(nbins, dtype=dtype)  # the fused kernel sums it below
+    else:
+        # within-leaf pairs i < j (strict upper triangle), each once
+        triu = jnp.triu(jnp.ones((leaf, leaf), dtype=dtype), k=1)
+        within = _accumulate_block_pairs(
+            blocks,
+            leaf_mask,
+            leaf_rows,
+            leaf_rows,
+            edges,
+            sharpness,
+            log,
+            nbins,
+            triu,
+            int(config.near_chunk),
+            box_size=box,
+        )
 
     # near leaf pairs: canonical (a < b), each once, -1 padded
     near_live = walk.near_a >= 0
@@ -1035,7 +1042,32 @@ def _accumulate(
         near_weight = near_live.astype(dtype)
         far_factor = None
     sub = int(config.sub_block)
-    if sub > 0:
+    if fused:
+        from yggdrax.pallas._compat import pallas_triton_supported
+
+        from .pallas_pairs import fused_near_counts
+
+        # within-leaf and near leaf pairs in one fused kernel, culled at
+        # sub_block granularity in-kernel (same test as _culled_subblock_pairs)
+        cross = fused_near_counts(
+            blocks,
+            leaf_mask,
+            near_t,
+            near_s,
+            near_weight,
+            edges,
+            sharpness,
+            window=config.near_window,
+            log=log,
+            box=box,
+            sub_block=sub if sub > 0 else leaf,
+            window_dtype=config.near_window_dtype,
+            weight_grad=bool(config.smooth),
+            interpret=not pallas_triton_supported(),
+        )
+        sub_overflow = jnp.asarray(False)
+        sub_count = jnp.zeros((), dtype=walk.near_count.dtype)
+    elif sub > 0:
         if leaf % sub:
             raise ValueError(f"sub_block {sub} must divide leaf_size {leaf}")
         cap = max(1, int(config.sub_pair_cap))
@@ -1203,6 +1235,15 @@ def _pow2(x: int) -> int:
     return 1 << max(int(x) - 1, 1).bit_length()
 
 
+def _plan_window(edges, sharpness, log: bool, window_dtype: str):
+    """Static window description for the fused near field (planner side)."""
+    from .pallas_pairs import make_window
+
+    if edges is None or sharpness is None:
+        raise ValueError('near_kernel="pallas" needs edges and sharpness')
+    return make_window(edges, sharpness, log=log, window_dtype=window_dtype)
+
+
 def plan_traced_pair_counts(
     positions: Array | Sequence[Array],
     *,
@@ -1223,6 +1264,8 @@ def plan_traced_pair_counts(
     list_slack: float = 1.5,
     min_list_cap: int = 256,
     max_doublings: int = 16,
+    near_kernel: Literal["xla", "pallas"] = "xla",
+    near_window_dtype: Literal["float64", "float32"] = "float64",
 ) -> TracedPairCountConfig:
     """Size the static capacities of :func:`traced_soft_pair_counts` by probing.
 
@@ -1270,6 +1313,13 @@ def plan_traced_pair_counts(
             pairs) would otherwise get a cap a slightly different catalogue
             overflows; a floor costs almost nothing.
         max_doublings: Give up after this many capacity increases.
+        near_kernel: ``"xla"`` (default) or ``"pallas"``: the fused near-field
+            kernel of :mod:`~yggdrax.applications.corrfunc.pallas_pairs`
+            (opt-in; Ampere+ GPU, interpret mode elsewhere). Needs ``edges``
+            and ``sharpness``, whose static window description it stores.
+        near_window_dtype: Window arithmetic of the fused kernel,
+            ``"float64"`` (default, equal to the XLA path to round-off) or
+            ``"float32"``.
 
     Returns:
         A :class:`TracedPairCountConfig`.
@@ -1396,6 +1446,13 @@ def plan_traced_pair_counts(
             _pow2(max(min_list_cap, int(np.ceil(list_slack * need_sub)) + 1))
             if sub_block
             else 0
+        ),
+        near_kernel=near_kernel,
+        near_window_dtype=near_window_dtype,
+        near_window=(
+            _plan_window(edges, sharpness, log, near_window_dtype)
+            if near_kernel == "pallas"
+            else None
         ),
     )
 

@@ -44,12 +44,23 @@ import json
 import os
 import sys
 import time
+from typing import Literal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import _xi_common as common  # noqa: E402
 
 _ARMS = ("traced", "distributed", "treecorr", "corrfunc")
+#: Opt-in arms: the traced path with the fused Pallas near field
+#: (``near_kernel="pallas"``), float64 or float32 window arithmetic.
+_EXTRA_ARMS = ("traced_pallas", "traced_pallas_f32")
+_KERNEL_OF_ARM: dict[
+    str, tuple[Literal["xla", "pallas"], Literal["float64", "float32"]]
+] = {
+    "traced": ("xla", "float64"),
+    "traced_pallas": ("pallas", "float64"),
+    "traced_pallas_f32": ("pallas", "float32"),
+}
 
 
 def _parse_args(argv=None) -> argparse.Namespace:
@@ -57,7 +68,15 @@ def _parse_args(argv=None) -> argparse.Namespace:
     common.add_common_args(p)
     common.add_problem_args(p)
     p.add_argument("--sizes", type=int, nargs="+", default=[10_000, 100_000])
-    p.add_argument("--arms", nargs="+", default=list(_ARMS), choices=_ARMS)
+    p.add_argument(
+        "--arms", nargs="+", default=list(_ARMS), choices=_ARMS + _EXTRA_ARMS
+    )
+    p.add_argument(
+        "--stage-split",
+        action="store_true",
+        help="traced arm: also time the topology (build + walk) and the "
+        "sub-block culling alone",
+    )
     p.add_argument(
         "--reference-max-n",
         type=int,
@@ -83,7 +102,7 @@ def _row_key(row) -> tuple:
     return (row["catalogue"], row["n"], row["arm"])
 
 
-def _traced_arm(pos, args, edges, ref, rr) -> dict:
+def _traced_arm(pos, args, edges, ref, rr, arm="traced") -> dict:
     import jax
     import jax.numpy as jnp
     import numpy as np
@@ -103,6 +122,8 @@ def _traced_arm(pos, args, edges, ref, rr) -> dict:
         leaf_size=args.leaf_size,
         box_size=args.box,
         sub_block=args.sub_block,
+        near_kernel=_KERNEL_OF_ARM[arm][0],
+        near_window_dtype=_KERNEL_OF_ARM[arm][1],
     )
     plan_s = time.perf_counter() - t0
     stat = make_xi_statistic(
@@ -143,6 +164,8 @@ def _traced_arm(pos, args, edges, ref, rr) -> dict:
             "window_eps": cfg.window_eps,
             "sub_block": cfg.sub_block,
             "sub_pair_cap": cfg.sub_pair_cap,
+            "near_kernel": cfg.near_kernel,
+            "near_window_dtype": cfg.near_window_dtype,
         },
         "walk": {
             "num_leaves": int(diag.num_leaves),
@@ -162,7 +185,70 @@ def _traced_arm(pos, args, edges, ref, rr) -> dict:
         dd = np.asarray(row["dd"])
         row["dd_rel_err_vs_exact_soft"] = common.max_rel_err(dd, ref["soft"], 1.0)
         row["dd_abs_err_vs_exact_soft"] = float(np.max(np.abs(dd - ref["soft"])))
+    if args.stage_split and arm == "traced":
+        row["stages"] = _stage_split(pos, args, edges, cfg)
     return row
+
+
+def _stage_split(pos, args, edges, cfg) -> dict:
+    """Seconds of the traced forward's first stages, each timed alone.
+
+    ``topology``: tree build and mutual walk; ``+blocks``: and the padded leaf
+    blocks; ``+cull``: and the sub-block culling (``sub_block > 0``). The rest
+    of the forward pass is the near-field accumulation and the far field.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from yggdrax.applications.corrfunc.traced import (
+        _build_topology,
+        _culled_subblock_pairs,
+        _leaf_blocks,
+        _periodic_positions,
+        _resolve_box,
+        _window_reach,
+    )
+
+    e = jnp.asarray(edges)
+    box = _resolve_box(args.box, pos, None)
+
+    def topo(p):
+        if box is not None:
+            p, _ = _periodic_positions(p, None, box)
+        return p, _build_topology(p, cfg, None, e, args.sharpness, True, None, box)
+
+    def blocks(p):
+        p, t = topo(p)
+        b, m = _leaf_blocks(p[t.order], t.node_ranges, t.num_internal, cfg)
+        return b, m, t
+
+    def cull(p):
+        b, m, t = blocks(p)
+        w = t.walk
+        live = w.near_a >= 0
+        ni = t.num_internal
+        out = _culled_subblock_pairs(
+            b,
+            m,
+            jnp.where(live, w.near_a - ni, 0),
+            jnp.where(live, w.near_b - ni, 0),
+            live,
+            _window_reach(e, args.sharpness, True, b.dtype),
+            int(cfg.sub_block),
+            max(1, int(cfg.sub_pair_cap)),
+            box,
+        )
+        return out[0], out[4]
+
+    stages = {}
+    for name, fn in (("topology", topo), ("+blocks", blocks), ("+cull", cull)):
+        if name == "+cull" and not cfg.sub_block:
+            continue
+        f = jax.jit(fn)
+        t = common.time_call(lambda: jax.block_until_ready(f(pos)), args.repeats)
+        t.pop("result")
+        stages[name] = t["median_s"]
+    return stages
 
 
 def _distributed_arm(pos, args, edges, ref, rr) -> dict:
@@ -352,8 +438,8 @@ def main(argv=None) -> None:
             for label, kw in arms:
                 if (kind, n, label) in done:
                     continue
-                if label == "traced":
-                    row = _traced_arm(pos, args, edges, ref, rr)
+                if label in _KERNEL_OF_ARM:
+                    row = _traced_arm(pos, args, edges, ref, rr, arm=label)
                 elif label == "distributed":
                     row = _distributed_arm(pos, args, edges, ref, rr)
                 else:
@@ -366,6 +452,11 @@ def main(argv=None) -> None:
                         np.asarray(row["xi_hard"]) + 1.0,
                         np.asarray(traced["xi"]) + 1.0,
                         np.asarray(row["dd_hard"]),
+                    )
+                if label != "traced" and "dd" in row and "dd" in traced:
+                    a, b = np.asarray(row["dd"]), np.asarray(traced["dd"])
+                    row["dd_rel_diff_vs_traced"] = float(
+                        np.max(np.abs(a - b) / np.maximum(np.abs(b), 1.0))
                     )
                 rows.append(row)
                 flush()
@@ -407,6 +498,10 @@ def _print_row(row) -> None:
     for k in ("dd_rel_err_vs_exact_soft", "dd_rel_err_vs_exact_hard"):
         if k in row:
             msg += f"  err {row[k]:.2e}"
+    if "dd_rel_diff_vs_traced" in row:
+        msg += f"  vs xla {row['dd_rel_diff_vs_traced']:.1e}"
+    if "stages" in row:
+        msg += "  stages " + " ".join(f"{k} {v:.4f}" for k, v in row["stages"].items())
     if "ratio_err_vs_yggdrax" in row:
         msg += f"  vs ygg {row['ratio_err_vs_yggdrax']:.2e}"
     if row.get("overflow"):
