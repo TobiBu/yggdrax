@@ -189,35 +189,43 @@ def main() -> None:
             "device_memory": device_memory_stats(),
         }
         if n <= args.brute_force_max_n:
-            brute = jax.jit(
-                lambda d, qq: brute_force_knn_cdf(
-                    d, qq, ks, r_grid, sharpness=sharp, box_size=box
+            try:
+                brute = jax.jit(
+                    lambda d, qq: brute_force_knn_cdf(
+                        d, qq, ks, r_grid, sharpness=sharp, box_size=box
+                    )
                 )
-            )
-            brute_vg = jax.jit(
-                jax.value_and_grad(
-                    lambda d, qq: jnp.sum(
-                        weights
-                        * brute_force_knn_cdf(
-                            d, qq, ks, r_grid, sharpness=sharp, box_size=box
+                brute_vg = jax.jit(
+                    jax.value_and_grad(
+                        lambda d, qq: jnp.sum(
+                            weights
+                            * brute_force_knn_cdf(
+                                d, qq, ks, r_grid, sharpness=sharp, box_size=box
+                            )
                         )
                     )
                 )
-            )
-            entry["brute_force_forward"] = _timed(
-                lambda: brute(data, queries)
-            ).as_dict()
-            entry["brute_force_value_and_grad"] = _timed(
-                lambda: brute_vg(data, queries)
-            ).as_dict()
-            _, g_ref = brute_vg(data, queries)
-            _, g = vgrad(data, queries)
-            entry["max_abs_cdf_error_vs_brute_force"] = float(
-                jnp.max(jnp.abs(forward(data, queries) - brute(data, queries)))
-            )
-            entry["max_rel_grad_error_vs_brute_force"] = float(
-                jnp.max(jnp.abs(g - g_ref)) / jnp.max(jnp.abs(g_ref))
-            )
+                entry["brute_force_forward"] = _timed(
+                    lambda: brute(data, queries)
+                ).as_dict()
+                entry["brute_force_value_and_grad"] = _timed(
+                    lambda: brute_vg(data, queries)
+                ).as_dict()
+                _, g_ref = brute_vg(data, queries)
+                _, g = vgrad(data, queries)
+                entry["max_abs_cdf_error_vs_brute_force"] = float(
+                    jnp.max(jnp.abs(forward(data, queries) - brute(data, queries)))
+                )
+                entry["max_rel_grad_error_vs_brute_force"] = float(
+                    jnp.max(jnp.abs(g - g_ref)) / jnp.max(jnp.abs(g_ref))
+                )
+            except Exception as exc:  # the dense reference is O(N^2) memory
+                if not is_out_of_memory(exc):
+                    raise
+                # record and go on: a failed reference must not end the sweep
+                for key in [k for k in entry if k.startswith(("brute_force", "max_"))]:
+                    del entry[key]
+                entry["brute_force_skipped"] = out_of_memory_stop(n, exc)
         print(
             f"n={n:>9d} q={q:>9d} indices={idx_t.min_s * 1e3:9.2f} ms "
             f"fwd={fwd_t.min_s * 1e3:9.2f} ms vgrad={vg_t.min_s * 1e3:9.2f} ms"

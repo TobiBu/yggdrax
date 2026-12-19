@@ -43,6 +43,7 @@ cards via ``autocvd`` (``least-used`` takes the idlest now, ``none`` keeps
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import statistics
@@ -195,8 +196,8 @@ def _run_case(args, payload: str, dtype_name: str, mode: str) -> dict:
     coef = np.linspace(1.0, 2.0, args.nbins)
     r_grid = np.geomspace(0.1 * args.r_max, args.r_max, 8)
 
-    def make_cfg(halo_fraction):
-        return DistributedStatsConfig.for_problem(
+    def make_cfg(halo_fraction, walk_scale=1):
+        cfg = DistributedStatsConfig.for_problem(
             per,
             halo_fraction=halo_fraction,
             slack=args.slack,
@@ -204,6 +205,16 @@ def _run_case(args, payload: str, dtype_name: str, mode: str) -> dict:
             chunk=args.chunk,
             exchange=args.exchange,
         )
+        if walk_scale == 1:
+            return cfg
+        # walk_overflow is the combined walk's own lists, which the halo
+        # fraction reaches only through for_problem's pair_cap ~ capacity + halo
+        return dataclasses.replace(
+            cfg,
+            max_pair_queue=cfg.max_pair_queue * walk_scale,
+            far_cap=cfg.far_cap * walk_scale,
+            near_cap=cfg.near_cap * walk_scale,
+        ).resolved()
 
     def counters(res):
         return {
@@ -289,23 +300,34 @@ def _run_case(args, payload: str, dtype_name: str, mode: str) -> dict:
     if args.halo_fraction is None:
         # size the halo from a forward probe, as a production run would: grow
         # until nothing overflows, then tighten to the measured halo + 15 %
-        hf, probe_log = min(1.0, cap_hf), []
+        # grow the halo on halo-side flags and the walk lists on walk_overflow
+        # (growing the halo for a walk overflow stalls at cap_hf: the 1- and
+        # 2-device xi rows of the 2026-11-25 campaign ran truncated that way)
+        hf, ws, probe_log = min(1.0, cap_hf), 1, []
         for _ in range(8):
-            bad, ctr = probe(make_cfg(hf))
-            probe_log.append(dict(halo_fraction=hf, overflow=bad, **ctr))
-            if not bad or hf >= cap_hf:
+            bad, ctr = probe(make_cfg(hf, ws))
+            probe_log.append(dict(halo_fraction=hf, walk_scale=ws, overflow=bad, **ctr))
+            if not bad:
                 break
-            hf = min(2.0 * hf, cap_hf)
+            grew = False
+            if "walk_overflow" in bad:
+                ws, grew = 2 * ws, True
+            if any(k != "walk_overflow" for k in bad) and hf < cap_hf:
+                hf, grew = min(2.0 * hf, cap_hf), True
+            if not grew:
+                break
         if not bad:
             tight = min(1.15 * ctr["halo"] / per + 16.0 / per, cap_hf)
-            bad_t, ctr_t = probe(make_cfg(tight))
-            probe_log.append(dict(halo_fraction=tight, overflow=bad_t, **ctr_t))
+            bad_t, ctr_t = probe(make_cfg(tight, ws))
+            probe_log.append(
+                dict(halo_fraction=tight, walk_scale=ws, overflow=bad_t, **ctr_t)
+            )
             if not bad_t:
                 hf = tight
-        halo_fraction = hf
+        halo_fraction, walk_scale = hf, ws
     else:
-        halo_fraction, probe_log = float(args.halo_fraction), []
-    cfg = make_cfg(halo_fraction)
+        halo_fraction, walk_scale, probe_log = float(args.halo_fraction), 1, []
+    cfg = make_cfg(halo_fraction, walk_scale)
     stat, loss, args_in, argnums = build(cfg)
 
     if mode == "forward":
@@ -360,6 +382,9 @@ def _run_case(args, payload: str, dtype_name: str, mode: str) -> dict:
         jax=jax.__version__,
         exchange=resolve_ragged_method(args.exchange),
         halo_fraction=halo_fraction,
+        walk_scale=walk_scale,
+        max_pair_queue=int(cfg.max_pair_queue),
+        near_cap=int(cfg.near_cap),
         capacity=int(cfg.capacity),
         halo_capacity=int(cfg.halo_capacity),
         reach=reach,
