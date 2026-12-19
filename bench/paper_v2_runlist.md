@@ -158,6 +158,7 @@ as "overnight". "Smoke" is the measured CPU smoke time on an M-series laptop.
 | `a1_autodiff_overhead` | A1 | kNN value vs value+grad, N = 1e3–1e6 | 5 min | 3 s |
 | `a5_gradient_accuracy` | A5 | gradient vs exact O(N²) autodiff, N = 4000, 16000, 24000; 64000 does not fit on 40 GB | 3 h | 57 s |
 | `a5_switch_rates` | A5 | MAC switch jumps along GD/HMC paths, N = 16000 | 30 min | 103 s |
+| `a5_switch_rates_n1000` | A5 | the same at N = 1000, where most steps change no leaf (isolates the acceptance switches) | 10 min | 103 s |
 | `a5_hmc_energy` | A5 | leapfrog \|ΔH\| per rule, N = 8000 | 30 min | 50 s |
 | `b1_knn_cdf_open` | B1 | kNN-CDF fwd + value+grad, N = 1e3–1e7, brute force to 1e5 | 20 min | 9 s |
 | `b1_knn_cdf_periodic` | B1 | the same, periodic unit box | 30 min | 21 s |

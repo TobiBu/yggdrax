@@ -148,6 +148,17 @@ def _rows() -> list[Row]:
             est_gpu_min=30,
         ),
         Row(
+            # at N = 16000 a particle changes leaf on every step, so no step
+            # isolates the acceptance switches; at N = 1000 most steps do
+            "a5_switch_rates_n1000",
+            "A5",
+            f"{traced}; geometric/window, hard and smooth, steps without a leaf change",
+            ("{py}", f"{diff}/switch_rates.py", *a5, "--n", "1000", "--out",
+             "{case}/switch_rates_n1000.json", "--fig", "{case}/switch_rates_n1000.png"),
+            smoke=("--n", "300", "--steps", "6"),
+            est_gpu_min=10,
+        ),
+        Row(
             "a5_hmc_energy",
             "A5",
             f"{traced}; exact, hard/smooth geometric, smooth + membership, window",
@@ -163,7 +174,7 @@ def _rows() -> list[Row]:
             "B1",
             "knn_stats.knn_cdf(backend='fast'): fast_knn packet traversal",
             ("{py}", f"{knn}/scaling.py", "--sizes", "1000", "10000", "100000",
-             "1000000", "10000000", "--brute-force-max-n", "100000", *g,
+             "1000000", "10000000", "--brute-force-max-n", "10000", *g,
              "--output", "{case}/knn_cdf_open.json"),
             smoke=("--sizes", "1000", "4000", *tiny, "--brute-force-max-n", "4000"),
             est_gpu_min=20,
@@ -173,7 +184,7 @@ def _rows() -> list[Row]:
             "B1",
             "knn_stats.knn_cdf(backend='fast', box_size=1): fast_knn, minimum image",
             ("{py}", f"{knn}/scaling.py", "--periodic", "--sizes", "1000", "10000",
-             "100000", "1000000", "10000000", "--brute-force-max-n", "100000", *g,
+             "100000", "1000000", "10000000", "--brute-force-max-n", "10000", *g,
              "--output", "{case}/knn_cdf_periodic.json"),
             smoke=("--sizes", "1000", "4000", *tiny, "--brute-force-max-n", "4000"),
             est_gpu_min=30,
