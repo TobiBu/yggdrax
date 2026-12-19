@@ -196,10 +196,12 @@ def _rows() -> list[Row]:
             "b2_xi_box",
             "B2",
             "traced_soft_pair_counts(box_size=L), natural estimator; "
-            "distributed (1 dev); TreeCorr; Corrfunc",
+            "distributed (1 dev); TreeCorr; Corrfunc; fused Pallas near field "
+            "(float64, float32)",
             ("{py}", "bench/corrfunc/xi_box.py", *a5, "--sizes", "10000", "100000",
-             "1000000", "--out", "{case}/xi_box.json", "--fig",
-             "{case}/xi_box.png"),
+             "1000000", "--arms", "traced", "traced_pallas", "traced_pallas_f32",
+             "distributed", "treecorr", "corrfunc", "--stage-split",
+             "--out", "{case}/xi_box.json", "--fig", "{case}/xi_box.png"),
             smoke=("--sizes", "2000", "--repeats", "1"),
             requires="bench/corrfunc/xi_box.py",
             est_gpu_min=30,

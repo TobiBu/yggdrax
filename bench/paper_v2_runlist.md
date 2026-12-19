@@ -162,7 +162,7 @@ as "overnight". "Smoke" is the measured CPU smoke time on an M-series laptop.
 | `a5_hmc_energy` | A5 | leapfrog \|ΔH\| per rule, N = 8000 | 30 min | 50 s |
 | `b1_knn_cdf_open` | B1 | kNN-CDF fwd + value+grad, N = 1e3–1e7, brute force to 1e5 | 20 min | 9 s |
 | `b1_knn_cdf_periodic` | B1 | the same, periodic unit box | 30 min | 21 s |
-| `b2_xi_box` | B2 | periodic ξ, traced vs distributed vs TreeCorr vs Corrfunc | 30 min | 32 s |
+| `b2_xi_box` | B2 | periodic ξ, traced (XLA, fused f64/f32) vs distributed vs TreeCorr vs Corrfunc | 30 min | 32 s |
 | `b2_acceptance_rules` | B2 | window ε vs geometric θ at matched accuracy | 15 min | 286 s |
 | `b3_forecast` | B3 | point-process Fisher forecast + recovery, N = 32768 (GPU command of `docs/point_process.md`) | 60 min | 117 s |
 | `b4_positions_1e6` | B4 | move N = 1e6 particles until ξ and kNN-CDF match a Thomas target, 600 L-BFGS steps (step cap 0.25 l), + gradient check | 50 min (guess) | 111 s |
@@ -328,6 +328,12 @@ The B2 benches (`bench/corrfunc/xi_box.py`, `acceptance_rules.py`) came in with
 #122. B2 owner: check the GPU sizes in the two rows (`_rows()` in the driver).
 The CPU reference results are in `bench/corrfunc/results/xi_box_cpu.json` and
 `acceptance_rules_*_cpu.json`.
+
+`b2_xi_box` also times the fused Pallas near field
+(`plan_traced_pair_counts(near_kernel="pallas")`, arms `traced_pallas` and
+`traced_pallas_f32`), and `--stage-split` records the tree build, block
+gather and sub-block cull of the XLA arm separately. The fused rows record
+`dd_rel_diff_vs_traced`, their difference from the XLA arm.
 
 ## B4 rows
 
