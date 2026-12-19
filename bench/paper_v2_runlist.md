@@ -215,12 +215,19 @@ the β = 2 band is the cost. Measured on an A100-40GB at memory fraction 0.95
 | 64000 | 62.1 GiB | out of memory |
 
 so the row now ends at 24000, the largest size whose every setting fits.
-The row still needs `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95`. The sizes above
-were measured with N = 24000 alone in the process; the row runs 4000 and 16000
-first, and JAX's allocator keeps the memory it took for 16000. At the default
-75 % limit (29.6 GiB) the 18.1 GiB block then does not fit: θ = 0.2 at
-N = 16000 then 24000 ran out of memory at the default on a card where other
-processes held 1.4 GB, and passed at 0.95 (2026-12-03).
+The row still needs `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95` and, unlike the
+other rows, `XLA_PYTHON_CLIENT_PREALLOCATE=true`. The sizes above were measured
+with N = 24000 alone in the process; the row runs 4000 and 16000 first, and
+JAX's allocator keeps the memory it took for them. Without preallocation that
+pool grows region by region, and the 18.1 GiB block must be one contiguous
+allocation: the full row at 0.95 held 22.5 GB in regions left by N = 16000 and
+ran out of memory at θ = 0.2, β = 2, N = 24000 (2026-12-19, an otherwise idle
+card; the allocator map showed the pool almost all free). A shorter check, θ =
+0.2 alone at 16000 then 24000, had passed at 0.95 (2026-12-03): fewer settings
+leave fewer regions. With one preallocated 37.5 GiB pool the freed blocks
+coalesce, and N = 16000 then 24000 (θ = 0.2 and ε = 0.1, hard and smooth)
+passes; the 16000 rows are bit-identical to the non-preallocated run. The card
+is the row's alone, so the reservation costs nothing.
 
 ## C4 rows
 
