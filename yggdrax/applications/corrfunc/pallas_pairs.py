@@ -146,6 +146,17 @@ def make_window(
 # --------------------------------------------------------------------------
 
 
+def _divmod(i, k: int):
+    """``(i // k, i % k)`` for a non-negative traced index and static ``k``.
+
+    Triton lowering of ``jnp.remainder``/``floor_divide`` on int64 fails on
+    jax 0.11.2 (its divide-by-zero guard lowers to an i1 operand); truncating
+    division is exact here because ``i >= 0``.
+    """
+    q = lax.div(i, jnp.asarray(k, i.dtype))
+    return q, i - q * k
+
+
 def _displacement(xa, xb, box):
     """Minimum-image displacement components ``xa[:, None] - xb[None, :]``."""
     out = []
@@ -378,7 +389,7 @@ def _pairs_fwd_kernel(
             ra, rb = a_ref[p], b_ref[p]
 
             def subpair(uv, acc):
-                ua, vb = uv // k, uv % k
+                ua, vb = _divmod(uv, k)
 
                 def tile(acc):
                     xa, ma = _load_sub(tbl_ref, mask_ref, ra, ua, sub)
@@ -435,7 +446,7 @@ def _self_fwd_kernel(
 
     def leaf(lf, acc):
         def subpair(uv, acc):
-            ua, vb = uv // k, uv % k
+            ua, vb = _divmod(uv, k)
 
             def tile(acc):
                 xa, ma = _load_sub(tbl_ref, mask_ref, lf, ua, sub)
@@ -528,7 +539,10 @@ def _bwd_kernel(
         acc,
     )
     acc = lax.cond(
-        ma[0] > 0, lambda acc: source(lf, 1.0, True, acc), lambda acc: acc, acc
+        mask_ref[lf, ua * sub] > 0,
+        lambda acc: source(lf, 1.0, True, acc),
+        lambda acc: acc,
+        acc,
     )
     for dim in range(3):
         out_ref[0, 0, :, dim] = jnp.where(ma > 0, acc[dim], 0.0)
@@ -562,7 +576,7 @@ def _pairdot_kernel(
         ra, rb = a_ref[p], b_ref[p]
 
         def subpair(uv, tot):
-            ua, vb = uv // k, uv % k
+            ua, vb = _divmod(uv, k)
 
             def tile(tot):
                 xa, ma = _load_sub(tbl_ref, mask_ref, ra, ua, sub)
